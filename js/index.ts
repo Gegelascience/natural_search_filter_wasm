@@ -17,8 +17,8 @@ export interface SemanticExtractorConfig extends BaseExtractorConfig {
   mode: 'semantic';
   /** Le schéma des facettes est obligatoire en mode sémantique pour pré-calculer les embeddings */
   facets: Record<string, FacetSchema>;
-  /** Seuil de similarité cosinus entre 0 et 1 (défaut : 0.62) */
-  similarityThreshold?: number;
+  /** Seuil de similarité cosinus entre 0 et 1 (défaut : 0.03) */
+  contrastThreshold?: number;
 }
 
 export interface LlmExtractorConfig extends BaseExtractorConfig {
@@ -120,7 +120,7 @@ export class NaturalFacetExtractor<M extends ExtractorMode = ExtractorMode> {
 
     if (this.config.mode === 'semantic') {
       payload.configUrl = (options as SemanticInitOptions).configUrl;
-      payload.similarityThreshold = this.config.similarityThreshold ?? 0.62;
+      payload.contrastThreshold = this.config.contrastThreshold ?? 0.03;
     }
 
     await this.send<void>('INIT', payload, options.onProgress);

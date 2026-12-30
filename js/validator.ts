@@ -3,6 +3,7 @@ import type { FacetDefinition } from './prompt.js';
 export interface FacetSchema extends FacetDefinition {
   /** Type attendu pour forcer la conversion ou rejeter les erreurs (défaut: 'string') */
   type?: 'string' | 'number' | 'boolean';
+  synonyms?: Record<string, string[]>;
 }
 
 export function sanitizeExtractedFacets<T extends Record<string, any>>(

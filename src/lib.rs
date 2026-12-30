@@ -2,7 +2,7 @@ use anyhow::Result;
 use candle_core::{quantized::gguf_file, DType, Device, Tensor};
 use candle_nn::VarBuilder;
 use candle_transformers::generation::LogitsProcessor;
-use candle_transformers::models::bert::{BertModel, Config as BertConfig};
+use candle_transformers::models::xlm_roberta::{Config as RobertaConfig, XLMRobertaModel};
 use candle_transformers::models::quantized_qwen2::ModelWeights as QwenWeights;
 use std::io::Cursor;
 use tokenizers::Tokenizer;
@@ -13,7 +13,7 @@ use wasm_bindgen::prelude::*;
 // ==========================================
 #[wasm_bindgen]
 pub struct SemanticFacetExtractor {
-    model: BertModel,
+    model: XLMRobertaModel,
     tokenizer: Tokenizer,
     device: Device,
 }
@@ -23,11 +23,11 @@ impl SemanticFacetExtractor {
     #[wasm_bindgen(constructor)]
     pub fn new(weights_bytes: &[u8], config_json: &str, tokenizer_bytes: &[u8]) -> Result<Self, JsError> {
         let device = Device::Cpu;
-        let config: BertConfig = serde_json::from_str(config_json)
+        let config: RobertaConfig = serde_json::from_str(config_json)
             .map_err(|e| JsError::new(&e.to_string()))?;
         let vb = VarBuilder::from_buffered_safetensors(weights_bytes.to_vec(), DType::F32, &device)
             .map_err(|e| JsError::new(&e.to_string()))?;
-        let model = BertModel::load(vb, &config)
+        let model = XLMRobertaModel::new(&config, vb)
             .map_err(|e| JsError::new(&e.to_string()))?;
         let tokenizer = Tokenizer::from_bytes(tokenizer_bytes)
             .map_err(|e| JsError::new(&e.to_string()))?;
@@ -35,25 +35,46 @@ impl SemanticFacetExtractor {
         Ok(Self { model, tokenizer, device })
     }
 
-    pub fn embed(&self, text: &str) -> Result<Vec<f32>, JsError> {
+        pub fn embed(&self, text: &str) -> Result<Vec<f32>, JsError> {
         let encoding = self.tokenizer.encode(text, true)
             .map_err(|e| JsError::new(&e.to_string()))?;
-        let token_ids = Tensor::new(encoding.get_ids(), &self.device)
+        let ids = encoding.get_ids();
+        let seq_len = ids.len();
+
+        let token_ids = Tensor::new(ids, &self.device)
             .map_err(|e| JsError::new(&e.to_string()))?
             .unsqueeze(0)
             .map_err(|e| JsError::new(&e.to_string()))?;
         let token_type_ids = token_ids.zeros_like()
             .map_err(|e| JsError::new(&e.to_string()))?;
-
-        let embeddings = self.model.forward(&token_ids, &token_type_ids, None)
+        let attention_mask = Tensor::ones((1, seq_len), DType::U8, &self.device)
             .map_err(|e| JsError::new(&e.to_string()))?;
 
-        let (_b, seq_len, _hidden) = embeddings.dims3().map_err(|e| JsError::new(&e.to_string()))?;
-        let pooled = (embeddings.sum(1).map_err(|e| JsError::new(&e.to_string()))? / (seq_len as f64))
+        let embeddings = self.model.forward(
+            &token_ids,
+            &attention_mask,
+            &token_type_ids,
+            None,
+            None,
+            None,
+        )
+        .map_err(|e| JsError::new(&e.to_string()))?;
+
+        // Exclure <s> (index 0) et </s> (index seq_len - 1) si la séquence fait plus de 2 tokens !
+        let token_embeddings = if seq_len > 2 {
+            embeddings.narrow(1, 1, seq_len - 2).map_err(|e| JsError::new(&e.to_string()))?
+        } else {
+            embeddings
+        };
+        let active_len = if seq_len > 2 { seq_len - 2 } else { seq_len };
+
+        // Mean pooling uniquement sur les vrais mots
+        let pooled = (token_embeddings.sum(1).map_err(|e| JsError::new(&e.to_string()))? / (active_len as f64))
             .map_err(|e| JsError::new(&e.to_string()))?
             .squeeze(0)
             .map_err(|e| JsError::new(&e.to_string()))?;
 
+        // Normalisation L2
         let norm = pooled.sqr().and_then(|t| t.sum_all()).and_then(|t| t.sqrt())
             .map_err(|e| JsError::new(&e.to_string()))?;
         let normalized = pooled.broadcast_div(&norm)
@@ -61,6 +82,7 @@ impl SemanticFacetExtractor {
 
         normalized.to_vec1::<f32>().map_err(|e| JsError::new(&e.to_string()))
     }
+
 }
 
 // ==========================================
