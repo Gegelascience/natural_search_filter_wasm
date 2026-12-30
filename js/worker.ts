@@ -89,10 +89,22 @@ self.onmessage = async (event: MessageEvent) => {
     } 
     
     else if (type === 'EXTRACT') {
-      if (!extractor) throw new Error('Le modèle n’est pas encore initialisé.');
-      const rawJson = extractor.extract_facets(payload.systemPrompt, payload.query);
-      const parsed = JSON.parse(rawJson);
-      self.postMessage({ id, type: 'RESULT', result: parsed });
+        if (!extractor) throw new Error('Le modèle n’est pas encore initialisé.');
+  
+        const rawOutput = extractor.extract_facets(payload.systemPrompt, payload.query);
+        
+        // Sécurité : extraire le premier bloc {...} valide même si du texte traîne
+        const jsonMatch = rawOutput.match(/\{[\s\S]*\}/);
+        const jsonString = jsonMatch ? jsonMatch[0] : '{}';
+        
+        let parsed = {};
+        try {
+            parsed = JSON.parse(jsonString);
+        } catch {
+            // En cas de JSON tronqué (ex: limite de 128 tokens atteinte), on échoue silencieusement
+            parsed = {};
+        }
+        self.postMessage({ id, type: 'RESULT', result: parsed });
     }
   } catch (error: any) {
     self.postMessage({ id, type: 'ERROR', error: error.message });

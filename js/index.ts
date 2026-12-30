@@ -1,11 +1,17 @@
 import type { DownloadProgress } from './worker.js';
+import { buildFacetSystemPrompt, type FacetDefinition } from './prompt.js';
+import { sanitizeExtractedFacets, type FacetSchema } from './validator.js';
 
 export type { DownloadProgress };
 
 export interface ExtractorConfig {
-  systemPrompt: string;
+  /** Définissez vos facettes structurées (recommandé) */
+  facets?: Record<string, FacetSchema>;
+  /** Ou passez un prompt système personnalisé complet */
+  systemPrompt?: string;
   wasmUrl?: string;
 }
+
 
 export interface InitOptions {
   modelUrl: string;
@@ -24,10 +30,13 @@ export class NaturalFacetExtractor {
   private systemPrompt: string;
   private wasmUrl?: string;
   private pending = new Map<string, PendingTask>();
+  private facetsSchema?: Record<string, FacetSchema>;
 
   constructor(config: ExtractorConfig) {
-    this.systemPrompt = config.systemPrompt;
+    this.systemPrompt = config.systemPrompt 
+  ?? (config.facets ? buildFacetSystemPrompt(config.facets) : '');
     this.wasmUrl = config.wasmUrl;
+    this.facetsSchema = config.facets;
 
     this.worker = new Worker(new URL('./worker.js', import.meta.url), {
       type: 'module',
@@ -78,11 +87,13 @@ export class NaturalFacetExtractor {
     );
   }
 
-  async extract<T = Record<string, any>>(query: string): Promise<T> {
-    return this.send<T>('EXTRACT', {
+  async extract<T extends Record<string, any> = Record<string, any>>(query: string): Promise<T> {
+    const rawResult = await this.send<Record<string, any>>('EXTRACT', {
       systemPrompt: this.systemPrompt,
       query,
     });
+
+    return sanitizeExtractedFacets<T>(rawResult, this.facetsSchema);
   }
 
   destroy() {

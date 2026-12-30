@@ -32,7 +32,8 @@ impl FacetLlm {
     }
 
     pub fn extract_facets(&mut self, system_prompt: &str, user_query: &str) -> Result<String, JsError> {
-        // Format ChatML standard pour Qwen2.5 / SmolLM2
+        // Réinitialiser le KV-cache entre deux recherches utilisateur !
+
         let prompt = format!(
             "<|im_start|>system\n{}<|im_end|>\n<|im_start|>user\n{}<|im_end|>\n<|im_start|>assistant\n{{",
             system_prompt, user_query
@@ -43,17 +44,16 @@ impl FacetLlm {
             .map_err(|e| JsError::new(&e.to_string()))?;
             
         let mut token_ids = tokens.get_ids().to_vec();
-        // Température à None (0.0) pour un JSON strict et reproductible
         let mut logits_processor = LogitsProcessor::new(42, None, None);
         let eos_token = self.tokenizer.token_to_id("<|im_end|>").unwrap_or(151645);
         
-        // On amorce la réponse avec '{' pour forcer la sortie JSON
         let mut output_json = String::from("{");
 
-        // Boucle de génération (limitée à 128 tokens pour la rapidité)
-        for index in 0..128 {
+        // Réduire max_tokens à 48 (largement suffisant pour quelques facettes)
+        for index in 0..48 {
             let context_size = if index > 0 { 1 } else { token_ids.len() };
             let start_pos = token_ids.len().saturating_sub(context_size);
+            
             let input = Tensor::new(&token_ids[start_pos..], &self.device)
                 .map_err(|e| JsError::new(&e.to_string()))?
                 .unsqueeze(0)
@@ -74,8 +74,8 @@ impl FacetLlm {
             token_ids.push(next_token);
             if let Ok(text) = self.tokenizer.decode(&[next_token], true) {
                 output_json.push_str(&text);
-                // Arrêt anticipé dès que l'objet JSON est fermé
-                if output_json.ends_with('}') && output_json.matches('{').count() == output_json.matches('}').count() {
+                // Dès que l'objet JSON plat est fermé par '}', on coupe net !
+                if text.contains('}') {
                     break;
                 }
             }

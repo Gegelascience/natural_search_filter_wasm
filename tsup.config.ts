@@ -24,9 +24,9 @@ export default defineConfig({
   onSuccess: async () => {
     mkdirSync('dist', { recursive: true });
     copyFileSync(
-      join('pkg', 'wasm_facet_llm_bg.wasm'),
-      join('dist', 'wasm_facet_llm_bg.wasm')
+      join('pkg', 'natural_search_filter_wasm_bg.wasm'),
+      join('dist', 'natural_search_filter_wasm_bg.wasm')
     );
-    console.log('✓ Fichier wasm_facet_llm_bg.wasm copié dans dist/');
+    console.log('✓ Fichier natural_search_filter_wasm_bg.wasm copié dans dist/');
   },
 });
