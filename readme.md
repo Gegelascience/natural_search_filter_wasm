@@ -16,7 +16,7 @@ Extract structured search filters (categories, colors, brands, numeric price ran
 ## Installation
 
 ```bash
-npm install natural-facet-search
+npm install @gegelascience/natural-facet-search
 ```
 
 ### Vite Configuration (Required)
@@ -29,7 +29,7 @@ import { defineConfig } from 'vite';
 
 export default defineConfig({
   optimizeDeps: {
-    exclude: ['natural-facet-search'],
+    exclude: ['@gegelascience/natural-facet-search'],
   },
 });
 ```
