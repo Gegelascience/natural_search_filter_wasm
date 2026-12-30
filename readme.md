@@ -1,4 +1,4 @@
-# natural-facet-search
+# @gegelascience/natural-facet-search
 
 Client-side natural language facet extraction running **100% in the browser** inside a Web Worker, powered by **Rust, Hugging Face Candle, and WebAssembly**.
 
