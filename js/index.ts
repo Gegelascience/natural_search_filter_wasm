@@ -1,23 +1,54 @@
-import type { DownloadProgress } from './worker.js';
-import { buildFacetSystemPrompt, type FacetDefinition } from './prompt.js';
+import { buildFacetSystemPrompt } from './prompt.js';
 import { sanitizeExtractedFacets, type FacetSchema } from './validator.js';
+import type { DownloadProgress } from './worker.js';
 
-export type { DownloadProgress };
+export type { DownloadProgress, FacetSchema };
 
-export interface ExtractorConfig {
-  /** Définissez vos facettes structurées (recommandé) */
+export type ExtractorMode = 'semantic' | 'llm';
+
+export interface BaseExtractorConfig {
+  /** Définition structurée des facettes (recommandé pour la validation et le mode sémantique) */
   facets?: Record<string, FacetSchema>;
-  /** Ou passez un prompt système personnalisé complet */
-  systemPrompt?: string;
+  /** URL personnalisée vers le fichier .wasm si hébergé sur un CDN externe */
   wasmUrl?: string;
 }
 
+export interface SemanticExtractorConfig extends BaseExtractorConfig {
+  mode: 'semantic';
+  /** Le schéma des facettes est obligatoire en mode sémantique pour pré-calculer les embeddings */
+  facets: Record<string, FacetSchema>;
+  /** Seuil de similarité cosinus entre 0 et 1 (défaut : 0.62) */
+  similarityThreshold?: number;
+}
 
-export interface InitOptions {
+export interface LlmExtractorConfig extends BaseExtractorConfig {
+  mode: 'llm';
+  /** Prompt système personnalisé complet (remplace celui généré automatiquement depuis `facets`) */
+  systemPrompt?: string;
+}
+
+export type ExtractorConfig = SemanticExtractorConfig | LlmExtractorConfig;
+
+export type ConfigForMode<M extends ExtractorMode> = M extends 'semantic'
+  ? SemanticExtractorConfig
+  : LlmExtractorConfig;
+
+export interface BaseInitOptions {
   modelUrl: string;
   tokenizerUrl: string;
   onProgress?: (progress: DownloadProgress) => void;
 }
+
+export interface SemanticInitOptions extends BaseInitOptions {
+  /** URL vers le fichier config.json du modèle BERT (obligatoire en mode 'semantic') */
+  configUrl: string;
+}
+
+export interface LlmInitOptions extends BaseInitOptions {}
+
+export type InitOptionsForMode<M extends ExtractorMode> = M extends 'semantic'
+  ? SemanticInitOptions
+  : LlmInitOptions;
 
 interface PendingTask {
   resolve: (value: any) => void;
@@ -25,18 +56,23 @@ interface PendingTask {
   onProgress?: (progress: DownloadProgress) => void;
 }
 
-export class NaturalFacetExtractor {
+export class NaturalFacetExtractor<M extends ExtractorMode = ExtractorMode> {
   private worker: Worker;
+  private config: ExtractorConfig;
   private systemPrompt: string;
-  private wasmUrl?: string;
   private pending = new Map<string, PendingTask>();
-  private facetsSchema?: Record<string, FacetSchema>;
 
-  constructor(config: ExtractorConfig) {
-    this.systemPrompt = config.systemPrompt 
-  ?? (config.facets ? buildFacetSystemPrompt(config.facets) : '');
-    this.wasmUrl = config.wasmUrl;
-    this.facetsSchema = config.facets;
+  constructor(config: ConfigForMode<M>) {
+    const resolvedConfig: ExtractorConfig = config;
+    this.config = resolvedConfig;
+
+    if (resolvedConfig.mode === 'llm') {
+      this.systemPrompt =
+        resolvedConfig.systemPrompt ??
+        (resolvedConfig.facets ? buildFacetSystemPrompt(resolvedConfig.facets) : '');
+    } else {
+      this.systemPrompt = '';
+    }
 
     this.worker = new Worker(new URL('./worker.js', import.meta.url), {
       type: 'module',
@@ -47,13 +83,11 @@ export class NaturalFacetExtractor {
       const task = this.pending.get(id);
       if (!task) return;
 
-      // Événement intermédiaire : on notifie sans fermer la Promise
       if (type === 'PROGRESS') {
         task.onProgress?.(progress);
         return;
       }
 
-      // Événement final : on nettoie et on résout/rejette
       this.pending.delete(id);
       if (type === 'ERROR') {
         task.reject(new Error(error));
@@ -75,25 +109,33 @@ export class NaturalFacetExtractor {
     });
   }
 
-  async init(options: InitOptions): Promise<void> {
-    await this.send<void>(
-      'INIT',
-      {
-        modelUrl: options.modelUrl,
-        tokenizerUrl: options.tokenizerUrl,
-        wasmUrl: this.wasmUrl,
-      },
-      options.onProgress
-    );
+  async init(options: InitOptionsForMode<M>): Promise<void> {
+    const payload: Record<string, any> = {
+      mode: this.config.mode,
+      modelUrl: options.modelUrl,
+      tokenizerUrl: options.tokenizerUrl,
+      wasmUrl: this.config.wasmUrl,
+      facets: this.config.facets,
+    };
+
+    if (this.config.mode === 'semantic') {
+      payload.configUrl = (options as SemanticInitOptions).configUrl;
+      payload.similarityThreshold = this.config.similarityThreshold ?? 0.62;
+    }
+
+    await this.send<void>('INIT', payload, options.onProgress);
   }
 
-  async extract<T extends Record<string, any> = Record<string, any>>(query: string): Promise<T> {
+  async extract<T extends Record<string, any> = Record<string, any>>(
+    query: string
+  ): Promise<T> {
     const rawResult = await this.send<Record<string, any>>('EXTRACT', {
       systemPrompt: this.systemPrompt,
+      facets: this.config.facets,
       query,
     });
 
-    return sanitizeExtractedFacets<T>(rawResult, this.facetsSchema);
+    return sanitizeExtractedFacets<T>(rawResult, this.config.facets);
   }
 
   destroy() {

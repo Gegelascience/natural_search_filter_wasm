@@ -1,30 +1,88 @@
 use anyhow::Result;
-use candle_core::{quantized::gguf_file, Device, Tensor};
+use candle_core::{quantized::gguf_file, DType, Device, Tensor};
+use candle_nn::VarBuilder;
 use candle_transformers::generation::LogitsProcessor;
-use candle_transformers::models::quantized_qwen2::ModelWeights;
+use candle_transformers::models::bert::{BertModel, Config as BertConfig};
+use candle_transformers::models::quantized_qwen2::ModelWeights as QwenWeights;
 use std::io::Cursor;
 use tokenizers::Tokenizer;
 use wasm_bindgen::prelude::*;
 
+// ==========================================
+// MODE 1 : BI-ENCODER SÉMANTIQUE (BERT)
+// ==========================================
 #[wasm_bindgen]
-pub struct FacetLlm {
-    model: ModelWeights,
+pub struct SemanticFacetExtractor {
+    model: BertModel,
     tokenizer: Tokenizer,
     device: Device,
 }
 
 #[wasm_bindgen]
-impl FacetLlm {
+impl SemanticFacetExtractor {
     #[wasm_bindgen(constructor)]
-    pub fn new(gguf_bytes: &[u8], tokenizer_bytes: &[u8]) -> Result<FacetLlm, JsError> {
+    pub fn new(weights_bytes: &[u8], config_json: &str, tokenizer_bytes: &[u8]) -> Result<Self, JsError> {
+        let device = Device::Cpu;
+        let config: BertConfig = serde_json::from_str(config_json)
+            .map_err(|e| JsError::new(&e.to_string()))?;
+        let vb = VarBuilder::from_buffered_safetensors(weights_bytes.to_vec(), DType::F32, &device)
+            .map_err(|e| JsError::new(&e.to_string()))?;
+        let model = BertModel::load(vb, &config)
+            .map_err(|e| JsError::new(&e.to_string()))?;
+        let tokenizer = Tokenizer::from_bytes(tokenizer_bytes)
+            .map_err(|e| JsError::new(&e.to_string()))?;
+
+        Ok(Self { model, tokenizer, device })
+    }
+
+    pub fn embed(&self, text: &str) -> Result<Vec<f32>, JsError> {
+        let encoding = self.tokenizer.encode(text, true)
+            .map_err(|e| JsError::new(&e.to_string()))?;
+        let token_ids = Tensor::new(encoding.get_ids(), &self.device)
+            .map_err(|e| JsError::new(&e.to_string()))?
+            .unsqueeze(0)
+            .map_err(|e| JsError::new(&e.to_string()))?;
+        let token_type_ids = token_ids.zeros_like()
+            .map_err(|e| JsError::new(&e.to_string()))?;
+
+        let embeddings = self.model.forward(&token_ids, &token_type_ids, None)
+            .map_err(|e| JsError::new(&e.to_string()))?;
+
+        let (_b, seq_len, _hidden) = embeddings.dims3().map_err(|e| JsError::new(&e.to_string()))?;
+        let pooled = (embeddings.sum(1).map_err(|e| JsError::new(&e.to_string()))? / (seq_len as f64))
+            .map_err(|e| JsError::new(&e.to_string()))?
+            .squeeze(0)
+            .map_err(|e| JsError::new(&e.to_string()))?;
+
+        let norm = pooled.sqr().and_then(|t| t.sum_all()).and_then(|t| t.sqrt())
+            .map_err(|e| JsError::new(&e.to_string()))?;
+        let normalized = pooled.broadcast_div(&norm)
+            .map_err(|e| JsError::new(&e.to_string()))?;
+
+        normalized.to_vec1::<f32>().map_err(|e| JsError::new(&e.to_string()))
+    }
+}
+
+// ==========================================
+// MODE 2 : LLM GÉNÉRATIF (QWEN2 GGUF)
+// ==========================================
+#[wasm_bindgen]
+pub struct GenerativeFacetLlm {
+    model: QwenWeights,
+    tokenizer: Tokenizer,
+    device: Device,
+}
+
+#[wasm_bindgen]
+impl GenerativeFacetLlm {
+    #[wasm_bindgen(constructor)]
+    pub fn new(gguf_bytes: &[u8], tokenizer_bytes: &[u8]) -> Result<Self, JsError> {
         let device = Device::Cpu;
         let mut cursor = Cursor::new(gguf_bytes);
         let content = gguf_file::Content::read(&mut cursor)
             .map_err(|e| JsError::new(&e.to_string()))?;
-        
-        let model = ModelWeights::from_gguf(content, &mut cursor, &device)
+        let model = QwenWeights::from_gguf(content, &mut cursor, &device)
             .map_err(|e| JsError::new(&e.to_string()))?;
-            
         let tokenizer = Tokenizer::from_bytes(tokenizer_bytes)
             .map_err(|e| JsError::new(&e.to_string()))?;
 
@@ -32,28 +90,21 @@ impl FacetLlm {
     }
 
     pub fn extract_facets(&mut self, system_prompt: &str, user_query: &str) -> Result<String, JsError> {
-        // Réinitialiser le KV-cache entre deux recherches utilisateur !
-
         let prompt = format!(
             "<|im_start|>system\n{}<|im_end|>\n<|im_start|>user\n{}<|im_end|>\n<|im_start|>assistant\n{{",
             system_prompt, user_query
         );
 
-        let tokens = self.tokenizer
-            .encode(prompt, true)
+        let tokens = self.tokenizer.encode(prompt, true)
             .map_err(|e| JsError::new(&e.to_string()))?;
-            
         let mut token_ids = tokens.get_ids().to_vec();
         let mut logits_processor = LogitsProcessor::new(42, None, None);
         let eos_token = self.tokenizer.token_to_id("<|im_end|>").unwrap_or(151645);
-        
         let mut output_json = String::from("{");
 
-        // Réduire max_tokens à 48 (largement suffisant pour quelques facettes)
         for index in 0..48 {
             let context_size = if index > 0 { 1 } else { token_ids.len() };
             let start_pos = token_ids.len().saturating_sub(context_size);
-            
             let input = Tensor::new(&token_ids[start_pos..], &self.device)
                 .map_err(|e| JsError::new(&e.to_string()))?
                 .unsqueeze(0)
@@ -74,13 +125,11 @@ impl FacetLlm {
             token_ids.push(next_token);
             if let Ok(text) = self.tokenizer.decode(&[next_token], true) {
                 output_json.push_str(&text);
-                // Dès que l'objet JSON plat est fermé par '}', on coupe net !
                 if text.contains('}') {
                     break;
                 }
             }
         }
-
         Ok(output_json)
     }
 }
