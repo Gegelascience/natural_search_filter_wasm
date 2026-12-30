@@ -1,6 +1,19 @@
 {
   "name": "natural-facet-search",
   "version": "0.1.0",
+  "description": "Extraction rapide de filtres à facettes en langage naturel dans le navigateur via Rust, Candle et WebAssembly.",
+  "keywords": [
+    "wasm",
+    "webassembly",
+    "candle",
+    "rust",
+    "nlp",
+    "search",
+    "facets",
+    "embeddings",
+    "llm"
+  ],
+  "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",
   "module": "./dist/index.js",
@@ -12,7 +25,8 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "README.md"
   ],
   "scripts": {
     "build:wasm": "wasm-pack build --target web --release --out-dir pkg",
@@ -21,7 +35,7 @@
     "prepublishOnly": "npm run build"
   },
   "devDependencies": {
-    "@types/node": "^26.6.12",
+    "@types/node": "^22.0.0",
     "tsup": "^8.4.0",
     "typescript": "^5.8.0"
   }

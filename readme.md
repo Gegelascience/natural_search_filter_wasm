@@ -1,8 +1,131 @@
-## prerequis
+# natural-facet-search
 
-rustup target add wasm32-unknown-unknown
-cargo install wasm-pack --locked
+Client-side natural language facet extraction running **100% in the browser** inside a Web Worker, powered by **Rust, Hugging Face Candle, and WebAssembly**.
 
+Extract structured search filters (categories, colors, brands, numeric price ranges) from free-text queries in English and French without sending user queries to a backend server.
 
-## compilation
-wasm-pack build --target web --release
+## Features
+
+- **Zero Backend Required:** Runs locally in a dedicated Web Worker (non-blocking UI) with automatic browser caching via the `Cache` API.
+- **Dual Inference Engine:**
+  - `mode: 'semantic'` (**< 50 ms**): Multilingual XLM-RoBERTa / MiniLM bi-encoder paired with a deterministic numeric range extractor (`<`, `>`, `under`, `moins de`, etc.).
+  - `mode: 'llm'`: Quantized GGUF generative micro-LLM (`Qwen2.5`) for complex free-form prompt extraction.
+- **Strict Output Validation:** Automatically strips hallucinated keys, enforces TypeScript types (`string`, `number`, `boolean`), and normalizes matches against `allowedValues` and `synonyms`.
+- **Cross-Lingual Support:** Query in English against French facet values (and vice versa) when using a multilingual embedding model.
+
+## Installation
+
+```bash
+npm install natural-facet-search
+```
+
+### Vite Configuration (Required)
+
+If you are using **Vite**, exclude this package from dependency pre-bundling so Vite preserves the relative resolution of the Web Worker and `.wasm` binary:
+
+```typescript
+// vite.config.ts
+import { defineConfig } from 'vite';
+
+export default defineConfig({
+  optimizeDeps: {
+    exclude: ['natural-facet-search'],
+  },
+});
+```
+
+## Quick Start (Semantic Mode — Recommended)
+
+Semantic mode uses a lightweight multilingual encoder (such as `paraphrase-multilingual-MiniLM-L12-v2`) to extract filters in a few milliseconds:
+
+```typescript
+import { NaturalFacetExtractor } from 'natural-facet-search';
+
+const extractor = new NaturalFacetExtractor({
+  mode: 'semantic',
+  contrastThreshold: 0.10, // Optional: minimum score gap above other facet values (default: 0.10)
+  facets: {
+    category: {
+      description: 'Product category',
+      allowedValues: ['Shoes', 'Jacket', 'T-shirt', 'Pants'],
+      synonyms: {
+        Jacket: ['veste', 'coat', 'blouson'],
+        Shoes: ['chaussures', 'sneakers'],
+      },
+    },
+    color: {
+      description: 'Main color',
+      allowedValues: ['Black', 'White', 'Red', 'Blue', 'Green'],
+    },
+    price_max: {
+      type: 'number',
+      description: 'Maximum budget',
+    },
+  },
+});
+
+// 1. Download and cache model weights in the browser
+await extractor.init({
+  modelUrl: 'https://huggingface.co',
+  configUrl: 'https://huggingface.co',
+  tokenizerUrl: 'https://huggingface.co',
+  onProgress: ({ file, percentage }) => {
+    console.log(`Loading ${file}: ${percentage}%`);
+  },
+});
+
+// 2. Extract structured facets from natural language
+const filters = await extractor.extract('red jacket under 80 dollars');
+// -> { category: 'Jacket', color: 'Red', price_max: 80 }
+```
+
+## Generative Mode (GGUF LLM)
+
+For complex phrasing that goes beyond predefined `allowedValues`, switch to `mode: 'llm'` with a quantized Qwen2.5 GGUF model:
+
+```typescript
+const llmExtractor = new NaturalFacetExtractor({
+  mode: 'llm',
+  facets: {
+    category: { description: 'Product category', allowedValues: ['Shoes', 'Jacket', 'T-shirt'] },
+    price_max: { type: 'number', description: 'Maximum price' },
+  },
+});
+
+await llmExtractor.init({
+  modelUrl: 'https://huggingface.co',
+  tokenizerUrl: 'https://huggingface.co',
+});
+
+const filters = await llmExtractor.extract('looking for a jacket under 90 bucks');
+```
+
+## API Reference
+
+### `new NaturalFacetExtractor(config)`
+- `mode`: `'semantic' | 'llm'`
+- `facets`: Record of `FacetSchema` definitions (`description`, `type`, `allowedValues`, `synonyms`).
+- `wasmUrl` *(optional)*: Custom URL if hosting the `.wasm` binary on an external CDN.
+- `similarityThreshold` *(optional, semantic mode)*: Contrast threshold between the top match and other candidates (default: `0.10`).
+- `systemPrompt` *(optional, llm mode)*: Custom system prompt overriding the auto-generated one.
+
+### `extractor.init(options)`
+Downloads (or loads from browser Cache Storage) the model files and initializes the WASM engine inside the Web Worker.
+
+### `extractor.extract<T>(query: string): Promise<T>`
+Extracts, validates, and returns a typed JSON object matching your `facets` schema.
+
+### `extractor.clearCache()` / `NaturalFacetExtractor.clearCache()`
+Deletes cached model weights from the browser's `CacheStorage` (useful when upgrading model URLs or freeing disk space).
+
+### `extractor.destroy()`
+Terminates the underlying Web Worker and frees WASM linear memory.
+
+## Hosting Model Weights & CORS
+
+- Model files (`.safetensors`, `.gguf`, `tokenizer.json`) are **not** bundled inside the npm package.
+- If you self-host model files on S3, Cloudflare R2, or Nginx, ensure your server exposes the `Content-Length` header (`Access-Control-Expose-Headers: Content-Length`) so `onProgress` can compute accurate percentages.
+
+## License
+
+MIT

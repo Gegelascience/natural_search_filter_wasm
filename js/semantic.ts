@@ -58,10 +58,8 @@ export class SemanticEngine {
     facets: Record<string, FacetSchema>
   ): Record<string, any> {
     const result: Record<string, any> = {};
-    console.log('[Semantic] 1. Query reçue :', query, '| Index size :', this.index.length);
     // 1. Extraction numérique ET suppression de l'expression de prix de la requête
     let remainingQuery = this.extractAndStripNumbers(query, facets, result);
-    console.log('[Semantic] 2. Après stripNumbers :', remainingQuery, '| result :', result);
     // 2. Correspondance lexicale directe sur le texte restant
     const normalizedQuery = ` ${this.normalize(remainingQuery)} `;
     const resolvedKeys = new Set<string>();

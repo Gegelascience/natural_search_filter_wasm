@@ -13,11 +13,13 @@ export interface DownloadProgress {
   percentage: number;
 }
 
+export const DEFAULT_CACHE_NAME = 'facet-llm-v1';
+
 async function fetchWithCacheAndProgress(
   url: string,
   fileType: 'model' | 'tokenizer' | 'config',
   onProgress: (progress: DownloadProgress) => void,
-  cacheName = 'facet-llm-v1'
+  cacheName = DEFAULT_CACHE_NAME
 ): Promise<Uint8Array> {
   const cache = await caches.open(cacheName);
   let response = await cache.match(url);

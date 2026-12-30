@@ -1,6 +1,6 @@
 import { buildFacetSystemPrompt } from './prompt.js';
 import { sanitizeExtractedFacets, type FacetSchema } from './validator.js';
-import type { DownloadProgress } from './worker.js';
+import { type DownloadProgress, DEFAULT_CACHE_NAME } from './worker.js';
 
 export type { DownloadProgress, FacetSchema };
 
@@ -136,6 +136,21 @@ export class NaturalFacetExtractor<M extends ExtractorMode = ExtractorMode> {
     });
 
     return sanitizeExtractedFacets<T>(rawResult, this.config.facets);
+  }
+
+  /**
+   * Supprime les fichiers modèles mis en cache dans le navigateur (Cache Storage API).
+   */
+  static async clearCache(cacheName = DEFAULT_CACHE_NAME): Promise<boolean> {
+    if (typeof caches === 'undefined') return false;
+    return caches.delete(cacheName);
+  }
+
+  /**
+   * Supprime les fichiers modèles mis en cache dans le navigateur pour cette instance.
+   */
+  async clearCache(cacheName = DEFAULT_CACHE_NAME): Promise<boolean> {
+    return NaturalFacetExtractor.clearCache(cacheName);
   }
 
   destroy() {
