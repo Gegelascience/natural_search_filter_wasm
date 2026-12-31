@@ -1,6 +1,6 @@
 {
   "name": "@gegelascience/natural-facet-search",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Extraction rapide de filtres à facettes en langage naturel dans le navigateur via Rust, Candle et WebAssembly.",
   "keywords": [
     "wasm",

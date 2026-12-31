@@ -19,7 +19,9 @@ Extract structured search filters (categories, colors, brands, numeric price ran
 npm install @gegelascience/natural-facet-search
 ```
 
-### Vite Configuration (Required)
+## Bundler Configuration
+
+### Vite
 
 If you are using **Vite**, exclude this package from dependency pre-bundling so Vite preserves the relative resolution of the Web Worker and `.wasm` binary:
 
@@ -34,12 +36,92 @@ export default defineConfig({
 });
 ```
 
+### Next.js (App Router / Next 16)
+
+Because `NaturalFacetExtractor` instantiates a Web Worker and relies on the browser `Cache` API, it must only run on the client:
+
+1. Add the package to `transpilePackages` in `next.config.ts`:
+
+```typescript
+// next.config.ts
+import type { NextConfig } from 'next';
+
+const nextConfig: NextConfig = {
+  transpilePackages: ['@gegelascience/natural-facet-search'],
+};
+
+export default nextConfig;
+```
+
+2. Wrap usage in a Client Component (`"use client"`) and clean up the worker on unmount via `extractor.destroy()`:
+
+```tsx
+// components/FacetSearch.tsx
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import { NaturalFacetExtractor } from '@gegelascience/natural-facet-search';
+
+export function FacetSearch() {
+  const extractorRef = useRef<NaturalFacetExtractor null |>(null);
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    const extractor = new NaturalFacetExtractor({
+      mode: 'semantic',
+      facets: {
+        category: {
+          description: 'Product category',
+          allowedValues: ['Shoes', 'Jacket', 'T-shirt', 'Pants'],
+        },
+      },
+    });
+    extractorRef.current = extractor;
+
+    extractor
+      .init({
+        modelUrl: 'https://huggingface.co',
+        configUrl: 'https://huggingface.co',
+        tokenizerUrl: 'https://huggingface.co',
+      })
+      .then(() => {
+        if (!cancelled) setReady(true);
+      });
+
+    return () => {
+      cancelled = true;
+      extractor.destroy();
+      extractorRef.current = null;
+    };
+  }, []);
+
+  return <div>{ready ? 'Ready' : 'Loading...'}</div>;
+}
+```
+
+3. Mount it with `ssr: false` from a Server Component if SSR throws on `window` / `document` / `Worker`:
+
+```tsx
+// app/search/page.tsx
+import dynamic from 'next/dynamic';
+
+const FacetSearch = dynamic(
+  () => import('@/components/FacetSearch').then((m) => m.FacetSearch),
+  { ssr: false }
+);
+
+export default function SearchPage() {
+  return <FacetSearch/>;
+}
+```
+
 ## Quick Start (Semantic Mode — Recommended)
 
 Semantic mode uses a lightweight multilingual encoder (such as `paraphrase-multilingual-MiniLM-L12-v2`) to extract filters in a few milliseconds:
 
 ```typescript
-import { NaturalFacetExtractor } from 'natural-facet-search';
+import { NaturalFacetExtractor } from '@gegelascience/natural-facet-search';
 
 const extractor = new NaturalFacetExtractor({
   mode: 'semantic',
@@ -84,6 +166,8 @@ const filters = await extractor.extract('red jacket under 80 dollars');
 For complex phrasing that goes beyond predefined `allowedValues`, switch to `mode: 'llm'` with a quantized Qwen2.5 GGUF model:
 
 ```typescript
+import { NaturalFacetExtractor } from '@gegelascience/natural-facet-search';
+
 const llmExtractor = new NaturalFacetExtractor({
   mode: 'llm',
   facets: {
@@ -106,7 +190,7 @@ const filters = await llmExtractor.extract('looking for a jacket under 90 bucks'
 - `mode`: `'semantic' | 'llm'`
 - `facets`: Record of `FacetSchema` definitions (`description`, `type`, `allowedValues`, `synonyms`).
 - `wasmUrl` *(optional)*: Custom URL if hosting the `.wasm` binary on an external CDN.
-- `similarityThreshold` *(optional, semantic mode)*: Contrast threshold between the top match and other candidates (default: `0.10`).
+- `contrastThreshold` *(optional, semantic mode)*: Contrast threshold between the top match and other candidates (default: `0.10`).
 - `systemPrompt` *(optional, llm mode)*: Custom system prompt overriding the auto-generated one.
 
 ### `extractor.init(options)`

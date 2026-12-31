@@ -89,7 +89,7 @@ self.onmessage = async (event: MessageEvent) => {
 
         const configJson = new TextDecoder().decode(configBytes);
         semanticExtractor = new SemanticFacetExtractor(weightsBytes, configJson, tokenizerBytes);
-        semanticEngine = new SemanticEngine(payload.similarityThreshold ?? 0.62);
+        semanticEngine = new SemanticEngine(payload.contrastThreshold ?? 0.62);
         
         if (payload.facets) {
           semanticEngine.buildIndex(semanticExtractor, payload.facets);
