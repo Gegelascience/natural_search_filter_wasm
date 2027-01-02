@@ -1,5 +1,6 @@
 import init, { GenerativeFacetLlm, SemanticFacetExtractor } from '../pkg/natural_search_filter_wasm.js';
 import { SemanticEngine } from './semantic.js';
+import { DEFAULT_THRESHOLDS } from './validator.js';
 
 let llmExtractor: GenerativeFacetLlm | null = null;
 let semanticExtractor: SemanticFacetExtractor | null = null;
@@ -14,6 +15,8 @@ export interface DownloadProgress {
 }
 
 export const DEFAULT_CACHE_NAME = 'facet-llm-v1';
+
+
 
 async function fetchWithCacheAndProgress(
   url: string,
@@ -89,7 +92,7 @@ self.onmessage = async (event: MessageEvent) => {
 
         const configJson = new TextDecoder().decode(configBytes);
         semanticExtractor = new SemanticFacetExtractor(weightsBytes, configJson, tokenizerBytes);
-        semanticEngine = new SemanticEngine(payload.contrastThreshold ?? 0.03);
+        semanticEngine = new SemanticEngine(payload.contrastThreshold ?? 0.03, payload.thresholds ?? DEFAULT_THRESHOLDS);
         
         if (payload.facets) {
           semanticEngine.buildIndex(semanticExtractor, payload.facets);

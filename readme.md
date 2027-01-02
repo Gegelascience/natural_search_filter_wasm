@@ -10,7 +10,8 @@ Extract structured search filters (categories, colors, brands, numeric price ran
 - **Dual Inference Engine:**
   - `mode: 'semantic'` (**< 50 ms**): Multilingual XLM-RoBERTa / MiniLM bi-encoder paired with a deterministic numeric range extractor (`<`, `>`, `under`, `moins de`, etc.).
   - `mode: 'llm'`: Quantized GGUF generative micro-LLM (`Qwen2.5`) for complex free-form prompt extraction.
-- **Strict Output Validation:** Automatically strips hallucinated keys, enforces TypeScript types (`string`, `number`, `boolean`), and normalizes matches against `allowedValues` and `synonyms`.
+- **Multi-Value Facets (`acceptMultiple`):** Extract single values or arrays of normalized values (e.g., multiple categories or colors) with dedicated semantic thresholds and relative margin filtering.
+- **Strict Output Validation:** Automatically strips hallucinated keys, enforces TypeScript types (`string`, `number`, `boolean`, and arrays when `acceptMultiple: true`), and normalizes matches against `allowedValues` and `synonyms`.
 - **Cross-Lingual Support:** Query in English against French facet values (and vice versa) when using a multilingual embedding model.
 
 ## Installation
@@ -74,6 +75,7 @@ export function FacetSearch() {
         category: {
           description: 'Product category',
           allowedValues: ['Shoes', 'Jacket', 'T-shirt', 'Pants'],
+          acceptMultiple: true,
         },
       },
     });
@@ -130,6 +132,7 @@ const extractor = new NaturalFacetExtractor({
     category: {
       description: 'Product category',
       allowedValues: ['Shoes', 'Jacket', 'T-shirt', 'Pants'],
+      acceptMultiple: true,
       synonyms: {
         Jacket: ['veste', 'coat', 'blouson'],
         Shoes: ['chaussures', 'sneakers'],
@@ -157,8 +160,8 @@ await extractor.init({
 });
 
 // 2. Extract structured facets from natural language
-const filters = await extractor.extract('red jacket under 80 dollars');
-// -> { category: 'Jacket', color: 'Red', price_max: 80 }
+const filters = await extractor.extract('red jacket or pants under 80 dollars');
+// -> { category: ['Jacket', 'Pants'], color: 'Red', price_max: 80 }
 ```
 
 ## Generative Mode (GGUF LLM)
@@ -171,7 +174,11 @@ import { NaturalFacetExtractor } from '@gegelascience/natural-facet-search';
 const llmExtractor = new NaturalFacetExtractor({
   mode: 'llm',
   facets: {
-    category: { description: 'Product category', allowedValues: ['Shoes', 'Jacket', 'T-shirt'] },
+    category: {
+      description: 'Product category',
+      allowedValues: ['Shoes', 'Jacket', 'T-shirt'],
+      acceptMultiple: true,
+    },
     price_max: { type: 'number', description: 'Maximum price' },
   },
 });
@@ -188,10 +195,17 @@ const filters = await llmExtractor.extract('looking for a jacket under 90 bucks'
 
 ### `new NaturalFacetExtractor(config)`
 - `mode`: `'semantic' | 'llm'`
-- `facets`: Record of `FacetSchema` definitions (`description`, `type`, `allowedValues`, `synonyms`).
+- `facets`: Record of `FacetSchema` definitions (`description`, `type`, `allowedValues`, `synonyms`, `acceptMultiple`).
 - `wasmUrl` *(optional)*: Custom URL if hosting the `.wasm` binary on an external CDN.
 - `contrastThreshold` *(optional, semantic mode)*: Contrast threshold between the top match and other candidates (default: `0.10`).
+- `thresholds` *(optional, semantic mode)*: Separate thresholds for single-value (minScore, contrast) and multi-value (minScore, marginFromTop, maxItems) facets.
 - `systemPrompt` *(optional, llm mode)*: Custom system prompt overriding the auto-generated one.
+#### FacetSchema
+- `description`: Human-readable description of the facet.
+- `type` *(optional)*: `'string' | 'number' | 'boolean'` (default: `'string'`).
+- `allowedValues` *(optional)*: Allowed values for strict normalization.
+- `synonyms` *(optional)*: Map of canonical values to alias/translation lists.
+- `acceptMultiple` *(optional)*: When true, returns a deduplicated array of matching values instead of a single value.
 
 ### `extractor.init(options)`
 Downloads (or loads from browser Cache Storage) the model files and initializes the WASM engine inside the Web Worker.

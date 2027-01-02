@@ -35,7 +35,7 @@ impl SemanticFacetExtractor {
         Ok(Self { model, tokenizer, device })
     }
 
-        pub fn embed(&self, text: &str) -> Result<Vec<f32>, JsError> {
+    pub fn embed(&self, text: &str) -> Result<Vec<f32>, JsError> {
         let encoding = self.tokenizer.encode(text, true)
             .map_err(|e| JsError::new(&e.to_string()))?;
         let ids = encoding.get_ids();

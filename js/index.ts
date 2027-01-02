@@ -1,5 +1,5 @@
 import { buildFacetSystemPrompt } from './prompt.js';
-import { sanitizeExtractedFacets, type FacetSchema } from './validator.js';
+import { DEFAULT_THRESHOLDS, sanitizeExtractedFacets, SemanticThresholds, type FacetSchema } from './validator.js';
 import { type DownloadProgress, DEFAULT_CACHE_NAME } from './worker.js';
 
 export type { DownloadProgress, FacetSchema };
@@ -19,6 +19,8 @@ export interface SemanticExtractorConfig extends BaseExtractorConfig {
   facets: Record<string, FacetSchema>;
   /** Seuil de similarité cosinus entre 0 et 1 (défaut : 0.03) */
   contrastThreshold?: number;
+  /** Seuils de filtrage pour les facettes simples et multiples (défaut : { single: { minScore: 0.35, contrast: 0.05 }, multi: { minScore: 0.45, marginFromTop: 0.08, maxItems: 3 } }) */
+  thresholds?: Partial<SemanticThresholds>;
 }
 
 export interface LlmExtractorConfig extends BaseExtractorConfig {
@@ -121,6 +123,7 @@ export class NaturalFacetExtractor<M extends ExtractorMode = ExtractorMode> {
     if (this.config.mode === 'semantic') {
       payload.configUrl = (options as SemanticInitOptions).configUrl;
       payload.contrastThreshold = this.config.contrastThreshold ?? 0.03;
+      payload.thresholds = this.config.thresholds ?? DEFAULT_THRESHOLDS;
     }
 
     await this.send<void>('INIT', payload, options.onProgress);

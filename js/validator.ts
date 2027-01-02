@@ -6,6 +6,23 @@ export interface FacetSchema extends FacetDefinition {
   synonyms?: Record<string, string[]>;
 }
 
+export interface SemanticThresholds {
+  single: {
+    minScore: number;
+    contrast: number;
+  };
+  multi: {
+    minScore: number;
+    marginFromTop: number;
+    maxItems: number;
+  };
+}
+
+export const DEFAULT_THRESHOLDS: SemanticThresholds = {
+  single: { minScore: 0.35, contrast: 0.05 },
+  multi: { minScore: 0.45, marginFromTop: 0.08, maxItems: 3 },
+};
+
 export function sanitizeExtractedFacets<T extends Record<string, any>>(
   rawResult: unknown,
   schema?: Record<string, FacetSchema>
@@ -22,48 +39,70 @@ export function sanitizeExtractedFacets<T extends Record<string, any>>(
 
   const cleanResult: Record<string, any> = {};
 
-  for (const [key, rawValue] of Object.entries(rawResult)) {
-    // 2. Filtrer les clés hallucinées (absentes du schéma) ou valeurs vides
-    const def = schema[key];
-    if (!def || rawValue === null || rawValue === undefined || rawValue === '') {
-      continue;
-    }
+  const coerceSingleValue = (
+    val: unknown,
+    def: FacetSchema
+  ): string | number | boolean | null => {
+    if (val === null || val === undefined || val === '') return null;
 
-    // 3. Normalisation du type (string, number, boolean)
-    let typedValue: string | number | boolean | null = null;
     const expectedType = def.type ?? 'string';
+    let typedValue: string | number | boolean | null = null;
 
     if (expectedType === 'number') {
-      const num = typeof rawValue === 'number'
-        ? rawValue
-        : parseFloat(String(rawValue).replace(',', '.').replace(/[^\d.-]/g, ''));
+      const num =
+        typeof val === 'number'
+          ? val
+          : parseFloat(String(val).replace(',', '.').replace(/[^\d.-]/g, ''));
       if (!Number.isNaN(num)) typedValue = num;
     } else if (expectedType === 'boolean') {
-      if (typeof rawValue === 'boolean') typedValue = rawValue;
-      else if (String(rawValue).toLowerCase() === 'true') typedValue = true;
-      else if (String(rawValue).toLowerCase() === 'false') typedValue = false;
+      if (typeof val === 'boolean') typedValue = val;
+      else if (String(val).toLowerCase() === 'true') typedValue = true;
+      else if (String(val).toLowerCase() === 'false') typedValue = false;
     } else {
-      typedValue = String(rawValue).trim();
+      typedValue = String(val).trim();
     }
 
-    if (typedValue === null || typedValue === '') continue;
+    if (typedValue === null || typedValue === '') return null;
 
-    // 4. Vérification stricte des allowedValues (insensible à la casse et aux accents)
     if (def.allowedValues && def.allowedValues.length > 0) {
       const normalizedInput = normalizeStr(String(typedValue));
       const matchedAllowed = def.allowedValues.find(
         (allowed) => normalizeStr(String(allowed)) === normalizedInput
       );
-
-      // Si la valeur n'est pas dans la liste autorisée, on la rejette
-      if (matchedAllowed === undefined) {
-        continue;
-      }
-      // On remplace par la valeur exacte du schéma (ex: "noir" -> "Noir")
-      typedValue = matchedAllowed;
+      if (matchedAllowed === undefined) return null;
+      return matchedAllowed;
     }
 
-    cleanResult[key] = typedValue;
+    return typedValue;
+  };
+
+  for (const [key, rawValue] of Object.entries(rawResult)) {
+    const def = schema[key];
+    if (!def || rawValue === null || rawValue === undefined || rawValue === '') {
+      continue;
+    }
+
+    if (def.acceptMultiple) {
+      const items = Array.isArray(rawValue) ? rawValue : [rawValue];
+      const cleanedItems: Array<string | number | boolean> = [];
+
+      for (const item of items) {
+        const coerced = coerceSingleValue(item, def);
+        if (coerced !== null && !cleanedItems.includes(coerced)) {
+          cleanedItems.push(coerced);
+        }
+      }
+
+      if (cleanedItems.length > 0) {
+        cleanResult[key] = cleanedItems;
+      }
+      continue;
+    }
+
+    const coerced = coerceSingleValue(rawValue, def);
+    if (coerced !== null) {
+      cleanResult[key] = coerced;
+    }
   }
 
   return cleanResult as T;

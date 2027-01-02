@@ -3,6 +3,7 @@ export interface FacetDefinition {
   description: string;
   /** Liste optionnelle des valeurs exactes autorisées (ex: ["Noir", "Blanc", "Rouge"]) */
   allowedValues?: (string | number)[];
+  acceptMultiple?: boolean;
 }
 
 export function buildFacetSystemPrompt(facets: Record<string, FacetDefinition>): string {
